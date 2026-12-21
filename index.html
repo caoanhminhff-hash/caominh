@@ -1813,19 +1813,36 @@ Lòng vỡ tan</pre>
         });
       }
 
+      function formatShortVnPlace(addr) {
+        if (!addr || typeof addr !== 'object') return '';
+        const local = addr.village || addr.suburb || addr.town || addr.municipality || addr.city_district || addr.county || '';
+        const province = addr.state || addr.province || addr.city || '';
+        if (local && province && normalizeVnPlace(local).toLowerCase() !== normalizeVnPlace(province).toLowerCase()) {
+          return `${normalizeVnPlace(local)}, ${normalizeVnPlace(province)}`;
+        }
+        return normalizeVnPlace(local || province || '');
+      }
+
       async function reverseGeocodeNominatim(lat, lon) {
         try {
           const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=vi`;
           const res = await fetch(url);
-          if (!res.ok) return '';
+          if (!res.ok) return null;
           const data = await res.json();
-          const formatted = formatVnAddressFromNominatim(data && data.address);
-          if (formatted) return formatted;
-          if (data && data.name) return normalizeVnPlace(data.name);
+          const addrObj = data && data.address;
+          const full = formatVnAddressFromNominatim(addrObj);
+          const shortName = formatShortVnPlace(addrObj);
+          if (full) {
+            return { full, shortName: shortName || full };
+          }
+          if (data && data.name) {
+            const clean = normalizeVnPlace(data.name);
+            return { full: clean, shortName: clean };
+          }
         } catch (err) {
           // Reverse geocode failed -> caller falls back to IP
         }
-        return '';
+        return null;
       }
 
       (async () => {
@@ -1835,16 +1852,21 @@ Lòng vỡ tan</pre>
         let gpsUsed = false;
 
         if (gpsCoords) {
-          const detailedAddr = await reverseGeocodeNominatim(gpsCoords.lat, gpsCoords.lon);
-          if (detailedAddr) {
+          const geo = await reverseGeocodeNominatim(gpsCoords.lat, gpsCoords.lon);
+          if (geo && geo.full) {
             gpsUsed = true;
-            renderVisitorGreeting(detailedAddr, 'gps');
+            renderVisitorGreeting(geo.full);
+            activeLocation = {
+              name: geo.shortName || geo.full,
+              lat: gpsCoords.lat,
+              lon: gpsCoords.lon
+            };
           }
         }
 
-        activeLocation = await ipPromise;
         if (!gpsUsed) {
-          renderVisitorGreeting(activeLocation.name || DEFAULT_LOCATION.name, 'ip');
+          activeLocation = await ipPromise;
+          renderVisitorGreeting(activeLocation.name || DEFAULT_LOCATION.name);
         }
         await refreshLiveWeather();
         setInterval(refreshLiveWeather, 15 * 60 * 1000);
