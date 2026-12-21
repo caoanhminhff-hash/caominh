@@ -1882,6 +1882,61 @@ Lòng vỡ tan</pre>
         return normalizeVnPlace(local || province || '');
       }
 
+      function haversineMeters(lat1, lon1, lat2, lon2) {
+        const R = 6371000;
+        const toRad = (d) => d * Math.PI / 180;
+        const dLat = toRad(lat2 - lat1);
+        const dLon = toRad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+
+      async function fetchNearbyOsmOverpass(lat, lon) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+        try {
+          const query = `[out:json][timeout:4];(node(around:900,${lat},${lon})["name"];way(around:900,${lat},${lon})["name"];);out center 60;`;
+          const res = await fetch('https://overpass-api.de/api/interpreter', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            body: `data=${encodeURIComponent(query)}`,
+            signal: controller ? controller.signal : undefined
+          });
+          if (!res.ok) return null;
+          const json = await res.json();
+          const els = Array.isArray(json && json.elements) ? json.elements : [];
+          if (!els.length) return null;
+
+          let bestHamlet = null;
+          let bestPoi = null;
+          let bestRoad = null;
+
+          for (const el of els) {
+            const tags = el && el.tags;
+            if (!tags || !tags.name) continue;
+            const name = normalizeVnPlace(String(tags.name).trim());
+            if (!name) continue;
+            const elLat = typeof el.lat === 'number' ? el.lat : (el.center && typeof el.center.lat === 'number' ? el.center.lat : null);
+            const elLon = typeof el.lon === 'number' ? el.lon : (el.center && typeof el.center.lon === 'number' ? el.center.lon : null);
+            if (elLat === null || elLon === null) continue;
+            const dist = haversineMeters(lat, lon, elLat, elLon);
+
+            if (tags.place === 'hamlet' || tags.place === 'isolated_dwelling' || tags.place === 'neighbourhood' || tags.place === 'quarter') {
+              if (!bestHamlet || dist < bestHamlet.dist) bestHamlet = { name, dist };
+            } else if (tags.highway) {
+              if (!bestRoad || dist < bestRoad.dist) bestRoad = { name, dist };
+            } else if (tags.amenity || tags.shop || tags.building || tags.tourism || tags.leisure || tags.office || tags.historic || tags.craft || tags.healthcare) {
+              if (!bestPoi || dist < bestPoi.dist) bestPoi = { name, dist };
+            }
+          }
+          return { hamlet: bestHamlet, poi: bestPoi, road: bestRoad };
+        } catch (err) {
+          return null;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+
       async function reverseGeocodeNominatim(lat, lon) {
         try {
           const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=vi`;
@@ -1891,6 +1946,43 @@ Lòng vỡ tan</pre>
           const addrObj = data && data.address;
           const parsed = formatVnAddressFromNominatim(addrObj, data && data.name ? data.name : '');
           const shortName = formatShortVnPlace(addrObj);
+
+          // If Nominatim only returned commune/district/province (no hamlet and no nearby road/POI),
+          // search within 900m via Overpass API for the nearest named hamlet, place, or road!
+          if (parsed && !parsed.isNear && parsed.areaText && !/(thôn|xóm|khu|tổ|bản|ấp|phố)\b/i.test(parsed.full)) {
+            const nearby = await fetchNearbyOsmOverpass(lat, lon);
+            if (nearby) {
+              if (nearby.hamlet && nearby.hamlet.name) {
+                const hFull = parsed.areaText.toLowerCase().includes(nearby.hamlet.name.toLowerCase())
+                  ? parsed.areaText
+                  : `${nearby.hamlet.name}, ${parsed.areaText}`;
+                return { full: hFull, shortName: shortName || parsed.areaText, isNear: false, nearText: '', areaText: parsed.areaText };
+              }
+              const nearList = [];
+              if (nearby.poi && nearby.poi.name && !parsed.areaText.toLowerCase().includes(nearby.poi.name.toLowerCase())) {
+                nearList.push(nearby.poi.name);
+              }
+              if (nearby.road && nearby.road.name) {
+                let rName = nearby.road.name;
+                const hasRoadPrefix = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(rName);
+                rName = hasRoadPrefix ? rName : `đường ${rName}`;
+                if (!nearList.some(p => p.toLowerCase().includes(nearby.road.name.toLowerCase()))) {
+                  nearList.push(rName);
+                }
+              }
+              if (nearList.length > 0) {
+                const nearText = nearList.join(', ');
+                return {
+                  full: `${nearText}, ${parsed.areaText}`,
+                  shortName: shortName || parsed.areaText,
+                  isNear: true,
+                  nearText,
+                  areaText: parsed.areaText
+                };
+              }
+            }
+          }
+
           if (parsed && parsed.full) {
             return {
               full: parsed.full,
