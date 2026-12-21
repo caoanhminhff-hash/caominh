@@ -1750,34 +1750,88 @@ Lòng vỡ tan</pre>
         }[ch]));
       }
 
-      function formatVnAddressFromNominatim(addr) {
-        if (!addr || typeof addr !== 'object') return '';
-        const parts = [];
-        const addUnique = (val) => {
+      function formatVnAddressFromNominatim(addr, extraName) {
+        if (!addr || typeof addr !== 'object') return { full: '', isNear: false, nearText: '', areaText: '' };
+        const areaParts = [];
+        const addUniqueTo = (arr, val) => {
           if (!val) return;
           const clean = normalizeVnPlace(String(val).trim());
           if (!clean) return;
           const low = clean.toLowerCase();
-          if (!parts.some(p => p.toLowerCase() === low || p.toLowerCase().includes(low) || low.includes(p.toLowerCase()))) {
-            parts.push(clean);
+          if (!arr.some(p => p.toLowerCase() === low || p.toLowerCase().includes(low) || low.includes(p.toLowerCase()))) {
+            arr.push(clean);
           }
         };
-        addUnique(addr.hamlet || addr.neighbourhood || addr.quarter || addr.residential);
-        addUnique(addr.village || addr.suburb || addr.town || addr.municipality);
-        addUnique(addr.city_district || addr.county || addr.district);
-        addUnique(addr.state || addr.province || addr.city);
-        return parts.join(', ');
+
+        const hamlet = addr.hamlet || addr.isolated_dwelling || addr.allotments || addr.neighbourhood || addr.quarter || addr.residential || addr.locality || '';
+        const commune = addr.village || addr.suburb || addr.town || addr.municipality || addr.subdistrict || '';
+        const district = addr.city_district || addr.county || addr.district || '';
+        const province = addr.state || addr.province || addr.city || '';
+
+        if (hamlet) addUniqueTo(areaParts, hamlet);
+        addUniqueTo(areaParts, commune);
+        addUniqueTo(areaParts, district);
+        addUniqueTo(areaParts, province);
+
+        // If hamlet/village name exists on map, use standard full address
+        if (hamlet) {
+          return { full: areaParts.join(', '), isNear: false, nearText: '', areaText: '' };
+        }
+
+        // No hamlet on OSM -> look for nearest named place / building / road on the map
+        const nearParts = [];
+        const rawPlace = addr.amenity || addr.building || addr.house_name || addr.shop || addr.tourism || addr.leisure || addr.office || addr.school || addr.historic || addr.man_made || extraName || '';
+        const rawRoad = addr.road || addr.pedestrian || addr.path || '';
+        const cleanAreaCheck = areaParts.join(' ').toLowerCase();
+
+        if (rawPlace) {
+          const cp = normalizeVnPlace(String(rawPlace).trim());
+          if (cp && !cleanAreaCheck.includes(cp.toLowerCase())) {
+            nearParts.push(cp);
+          }
+        }
+        if (rawRoad) {
+          let cr = String(rawRoad).trim();
+          const hasRoadPrefix = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(cr);
+          cr = hasRoadPrefix ? cr : `đường ${cr}`;
+          if (!nearParts.some(p => p.toLowerCase() === cr.toLowerCase() || p.toLowerCase().includes(rawRoad.trim().toLowerCase()))) {
+            nearParts.push(cr);
+          }
+        }
+
+        const areaText = areaParts.join(', ');
+        if (nearParts.length > 0) {
+          return {
+            full: `${nearParts.join(', ')}, ${areaText}`.replace(/,\s*$/, ''),
+            isNear: true,
+            nearText: nearParts.join(', '),
+            areaText
+          };
+        }
+
+        return { full: areaText, isNear: false, nearText: '', areaText };
       }
 
-      function renderVisitorGreeting(placeText) {
+      function renderVisitorGreeting(placeText, options = {}) {
         const greetEl = document.getElementById('visitor-loc-greeting');
-        const safePlace = escapeHtmlSafe(placeText || DEFAULT_LOCATION.name);
-        if (greetEl) {
+        if (!greetEl) return;
+        if (options && options.isNear && options.nearText) {
+          const safeNear = escapeHtmlSafe(options.nearText);
+          const safeArea = escapeHtmlSafe(options.areaText || '');
           greetEl.innerHTML =
-            `<span class="card-flow-soft">Hiện tại bạn đang ở </span>` +
-            `<strong class="visitor-place">${safePlace}</strong>` +
+            `<span class="card-flow-soft">Nhà bạn gần </span>` +
+            `<strong class="visitor-place">${safeNear}</strong>` +
+            (safeArea
+              ? `<span class="card-flow-soft">, thuộc </span><strong class="visitor-place">${safeArea}</strong>`
+              : '') +
             `<span class="card-flow-soft"> đúng không? Rất vui được gặp bạn, có gì liên hệ nhé!</span>`;
+          return;
         }
+        const safePlace = escapeHtmlSafe(placeText || DEFAULT_LOCATION.name);
+        greetEl.innerHTML =
+          `<span class="card-flow-soft">Hiện tại bạn đang ở </span>` +
+          `<strong class="visitor-place">${safePlace}</strong>` +
+          `<span class="card-flow-soft"> đúng không? Rất vui được gặp bạn, có gì liên hệ nhé!</span>`;
       }
 
       function tryGetGpsPositionDetailed(timeoutMs = 10000) {
@@ -1835,10 +1889,16 @@ Lòng vỡ tan</pre>
           if (!res.ok) return null;
           const data = await res.json();
           const addrObj = data && data.address;
-          const full = formatVnAddressFromNominatim(addrObj);
+          const parsed = formatVnAddressFromNominatim(addrObj, data && data.name ? data.name : '');
           const shortName = formatShortVnPlace(addrObj);
-          if (full) {
-            return { full, shortName: shortName || full };
+          if (parsed && parsed.full) {
+            return {
+              full: parsed.full,
+              shortName: shortName || parsed.areaText || parsed.full,
+              isNear: parsed.isNear,
+              nearText: parsed.nearText,
+              areaText: parsed.areaText
+            };
           }
           if (data && data.name) {
             const clean = normalizeVnPlace(data.name);
@@ -1860,7 +1920,7 @@ Lòng vỡ tan</pre>
         if (res.ok) {
           const geo = await reverseGeocodeNominatim(res.lat, res.lon);
           if (geo && geo.full) {
-            renderVisitorGreeting(geo.full);
+            renderVisitorGreeting(geo.full, { isNear: geo.isNear, nearText: geo.nearText, areaText: geo.areaText });
             activeLocation = {
               name: geo.shortName || geo.full,
               lat: res.lat,
