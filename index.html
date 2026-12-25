@@ -11,20 +11,20 @@
   <style>
     :root {
       --bg-gradient: linear-gradient(135deg, #0f2027 0%, #203a43 45%, #2c5364 100%);
-      --glass-clarity-t: 0.35;
-      --slider-pct: 35%;
-      --glass-alpha-1: 0.15;
-      --glass-alpha-2: 0.082;
-      --glass-alpha-3: 0.047;
-      --glass-alpha-4: 0.109;
-      --glass-blur: 16.3px;
-      --glass-sat: 170%;
-      --pill-bg-alpha: 0.124;
-      --pill-blur: 12.4px;
-      --pill-sat: 152%;
-      --scrim-a1: 0.282;
-      --scrim-a2: 0.203;
-      --scrim-a3: 0.361;
+      --glass-clarity-t: 0.80;
+      --slider-pct: 80%;
+      --glass-alpha-1: 0.06;
+      --glass-alpha-2: 0.032;
+      --glass-alpha-3: 0.018;
+      --glass-alpha-4: 0.044;
+      --glass-blur: 4.4px;
+      --glass-sat: 126%;
+      --pill-bg-alpha: 0.052;
+      --pill-blur: 3.6px;
+      --pill-sat: 123%;
+      --scrim-a1: 0.156;
+      --scrim-a2: 0.104;
+      --scrim-a3: 0.208;
       --glass-bg: rgba(255, 255, 255, var(--pill-bg-alpha));
       --glass-bg-hover: rgba(255, 255, 255, calc(var(--pill-bg-alpha) + 0.05));
       --glass-bg-strong: rgba(255, 255, 255, calc(var(--pill-bg-alpha) + 0.04));
@@ -126,8 +126,8 @@
         rgba(255, 255, 255, calc(var(--glass-alpha-4) + 0.06)) 100%
       );
       border: 1px solid rgba(255, 255, 255, 0.36);
-      backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(calc(var(--glass-sat) + 15%));
-      -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 8px)) saturate(calc(var(--glass-sat) + 15%));
+      backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
       box-shadow:
         0 26px 58px -10px rgba(0, 0, 0, 0.58),
         inset 0 1.5px 2.5px rgba(255, 255, 255, 0.65),
@@ -177,8 +177,6 @@
         rgba(255, 255, 255, calc(var(--glass-alpha-1) + 0.06)) 0%,
         rgba(255, 255, 255, calc(var(--glass-alpha-2) + 0.04)) 100%
       );
-      backdrop-filter: blur(calc(var(--glass-blur) + 4px)) saturate(145%);
-      -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 4px)) saturate(145%);
       border: 1px solid rgba(255, 255, 255, 0.30);
       box-shadow:
         0 8px 20px -6px rgba(0, 0, 0, 0.32),
@@ -411,7 +409,6 @@
       border-radius: 44px;
       overflow: hidden;
       transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease, border-color 0.3s ease, box-shadow 0.35s ease;
-      will-change: transform;
     }
 
     body.light-sky .liquid-glass {
@@ -774,8 +771,6 @@
       height: 9px;
       border-radius: 9999px;
       background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0.08) 58%, rgba(255, 255, 255, 0.14) 100%);
-      backdrop-filter: blur(6px) saturate(140%);
-      -webkit-backdrop-filter: blur(6px) saturate(140%);
       border: 1px solid rgba(255, 255, 255, 0.48);
       box-shadow:
         0 3px 7px rgba(0, 0, 0, 0.28),
@@ -1616,9 +1611,9 @@
     <div class="glass-slider-box">
       <div class="flex items-center justify-between text-[11px] sm:text-xs mb-2">
         <span class="picker-title-fx font-semibold">Độ trong suốt kính</span>
-        <span id="glass-clarity-val" class="glass-val-badge font-bold tabular-nums">35%</span>
+        <span id="glass-clarity-val" class="glass-val-badge font-bold tabular-nums">80%</span>
       </div>
-      <input id="glass-clarity-slider" class="glass-range" type="range" min="0" max="100" step="1" value="35" aria-label="Điều chỉnh độ trong suốt kính">
+      <input id="glass-clarity-slider" class="glass-range" type="range" min="0" max="100" step="1" value="80" aria-label="Điều chỉnh độ trong suốt kính">
       <div class="flex items-center justify-between text-[10px] text-slate-300 mt-1">
         <span>Đục hơn</span>
         <span>Trong hơn</span>
@@ -2808,10 +2803,24 @@ Lòng vỡ tan</pre>
       let lightningAlpha = 0;
       let nextLightningTime = Date.now() + 2600;
 
+      let isPinchZooming = false;
+      let zoomResumeTimer = null;
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', () => {
+          isPinchZooming = true;
+          clearTimeout(zoomResumeTimer);
+          zoomResumeTimer = setTimeout(() => { isPinchZooming = false; }, 220);
+        }, { passive: true });
+      }
+
       function resizeCanvas() {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        W = window.innerWidth;
-        H = window.innerHeight;
+        const newW = window.innerWidth;
+        const newH = window.innerHeight;
+        if (W && H && Math.abs(newW - W) < 2 && Math.abs(newH - H) < 2) return;
+        const isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+        const dpr = isTouch ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+        W = newW;
+        H = newH;
         [canvasBg, canvasFg].forEach((c, idx) => {
           c.width = Math.floor(W * dpr);
           c.height = Math.floor(H * dpr);
@@ -2825,9 +2834,11 @@ Lòng vỡ tan</pre>
       window.addEventListener('resize', () => {
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
+          if (isPinchZooming) return;
+          const prevW = W, prevH = H;
           resizeCanvas();
-          seedWeatherParticles(currentWeather);
-        }, 180);
+          if (W !== prevW || H !== prevH) seedWeatherParticles(currentWeather);
+        }, 220);
       }, { passive: true });
       resizeCanvas();
 
@@ -3145,6 +3156,10 @@ Lòng vỡ tan</pre>
       function drawWeather() {
         if (!isPageVisible) {
           animId = null;
+          return;
+        }
+        if (isPinchZooming) {
+          animId = requestAnimationFrame(drawWeather);
           return;
         }
 
@@ -3603,7 +3618,7 @@ Lòng vỡ tan</pre>
           cardRippleState.set(el, state);
         }
         const rect = el.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
         if (Math.abs(state.w - rect.width) > 0.5 || Math.abs(state.h - rect.height) > 0.5 || state.dpr !== dpr) {
           state.w = rect.width;
           state.h = rect.height;
@@ -4210,8 +4225,8 @@ Lòng vỡ tan</pre>
       });
 
       // ===== GLASS CLARITY SLIDER =====
-      const GLASS_CLARITY_KEY = 'cam-glass-clarity-v2';
-      const DEFAULT_GLASS_CLARITY = 35;
+      const GLASS_CLARITY_KEY = 'cam-glass-clarity-v3';
+      const DEFAULT_GLASS_CLARITY = 80;
       const glassSlider = document.getElementById('glass-clarity-slider');
       const glassValEl = document.getElementById('glass-clarity-val');
 
@@ -4226,10 +4241,10 @@ Lòng vỡ tan</pre>
         root.setProperty('--glass-alpha-2', (0.01 + factor * 0.11).toFixed(3));
         root.setProperty('--glass-alpha-3', (0.005 + factor * 0.065).toFixed(3));
         root.setProperty('--glass-alpha-4', (0.015 + factor * 0.145).toFixed(3));
-        root.setProperty('--glass-blur', (2 + factor * 22).toFixed(1) + 'px');
-        root.setProperty('--glass-sat', Math.round(115 + factor * 85) + '%');
+        root.setProperty('--glass-blur', (2 + factor * 12).toFixed(1) + 'px');
+        root.setProperty('--glass-sat', Math.round(115 + factor * 55) + '%');
         root.setProperty('--pill-bg-alpha', (0.02 + factor * 0.16).toFixed(3));
-        root.setProperty('--pill-blur', (2 + factor * 16).toFixed(1) + 'px');
+        root.setProperty('--pill-blur', (2 + factor * 8).toFixed(1) + 'px');
         root.setProperty('--pill-sat', Math.round(110 + factor * 65) + '%');
         root.setProperty('--scrim-a1', (0.10 + factor * 0.28).toFixed(3));
         root.setProperty('--scrim-a2', (0.06 + factor * 0.22).toFixed(3));
