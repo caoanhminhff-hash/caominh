@@ -3196,22 +3196,35 @@ Lòng vỡ tan</pre>
       })();
 
       // ===== BACKGROUND MUSIC (User-uploaded audio, weather audio removed) =====
-      // Tạm xoá nhạc base64 để test tốc độ; khi upload file riêng cạnh index.html thì đổi thành: new Audio('./music-v2.m4a')
       const bgMusic = new Audio();
       bgMusic.loop = true;
       bgMusic.preload = 'metadata';
       bgMusic.volume = 0.75;
+      bgMusic.addEventListener('error', () => {
+        console.error('Failed to load background music "./v2.m4a".', bgMusic.error);
+      });
+      bgMusic.src = './v2.m4a';
 
       let musicStarted = false;
-      function startMusicDefault() {
-        if (musicStarted) return;
-        bgMusic.play().then(() => {
+      function playBackgroundMusic() {
+        return bgMusic.play().then(() => {
           musicStarted = true;
+          return true;
+        }).catch((error) => {
+          if (error && error.name !== 'NotAllowedError') {
+            console.error('Unable to play background music "./v2.m4a".', error);
+          }
+          return false;
+        });
+      }
+
+      function startMusicDefault() {
+        if (musicStarted || !bgMusic.paused) return;
+        playBackgroundMusic().then((started) => {
+          if (!started) return;
           ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(evt => {
             window.removeEventListener(evt, startMusicDefault);
           });
-        }).catch(() => {
-          // Browser blocked autoplay before user gesture; wait for first interaction
         });
       }
       startMusicDefault();
@@ -4945,7 +4958,7 @@ Lòng vỡ tan</pre>
         const toggleFromWave = (e) => {
           e.stopPropagation();
           if (bgMusic.paused) {
-            bgMusic.play().then(syncMusicBtnUI).catch(() => {});
+            playBackgroundMusic();
           } else {
             bgMusic.pause();
             syncMusicBtnUI();
@@ -4966,7 +4979,7 @@ Lòng vỡ tan</pre>
         musicToggleBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           if (bgMusic.paused) {
-            bgMusic.play().then(syncMusicBtnUI).catch(() => {});
+            playBackgroundMusic();
           } else {
             bgMusic.pause();
             syncMusicBtnUI();
