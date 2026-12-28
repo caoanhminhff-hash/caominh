@@ -2989,10 +2989,10 @@ Lòng vỡ tan</pre>
         });
       }
 
-      async function tryGetGpsPositionDetailed(timeoutMs = 10000) {
-        const hi = await getCurrentPosOnce({ enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60000 });
+      async function tryGetGpsPositionDetailed(timeoutMs = 12000, fresh = false) {
+        const hi = await getCurrentPosOnce({ enableHighAccuracy: true, timeout: timeoutMs, maximumAge: fresh ? 0 : 30000 });
         if (hi.ok || hi.reason === 'denied' || hi.reason === 'blocked' || hi.reason === 'unsupported') return hi;
-        return getCurrentPosOnce({ enableHighAccuracy: false, timeout: 6000, maximumAge: 300000 });
+        return getCurrentPosOnce({ enableHighAccuracy: false, timeout: 7000, maximumAge: fresh ? 0 : 120000 });
       }
 
       function formatShortVnPlace(addr) {
@@ -3015,153 +3015,216 @@ Lòng vỡ tan</pre>
       }
 
       async function fetchNearbyOsmOverpass(lat, lon) {
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
-        try {
-          const query = `[out:json][timeout:4];(node(around:900,${lat},${lon})["name"];way(around:900,${lat},${lon})["name"];node(around:120,${lat},${lon})["addr:housenumber"];way(around:120,${lat},${lon})["addr:housenumber"];);out center 70;`;
-          const res = await fetchTimed('https://overpass-api.de/api/interpreter', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-            body: `data=${encodeURIComponent(query)}`,
-            signal: controller ? controller.signal : undefined
-          }, 4000);
-          if (!res.ok) return null;
-          const json = await res.json();
-          const els = Array.isArray(json && json.elements) ? json.elements : [];
-          if (!els.length) return null;
+        const query = `[out:json][timeout:5];(node(around:1000,${lat},${lon})["name"];way(around:1000,${lat},${lon})["name"];node(around:150,${lat},${lon})["addr:housenumber"];way(around:150,${lat},${lon})["addr:housenumber"];);out center 80;`;
+        const endpoints = [
+          'https://overpass-api.de/api/interpreter',
+          'https://overpass.kumi.systems/api/interpreter'
+        ];
+        for (const ep of endpoints) {
+          try {
+            const res = await fetchTimed(ep, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+              body: `data=${encodeURIComponent(query)}`
+            }, 5500);
+            if (!res.ok) continue;
+            const json = await res.json();
+            const els = Array.isArray(json && json.elements) ? json.elements : [];
+            if (!els.length) continue;
 
-          let bestHamlet = null;
-          let bestPoi = null;
-          let bestRoad = null;
-          let bestHouse = null;
+            let bestHamlet = null;
+            let bestPoi = null;
+            let bestRoad = null;
+            let bestHouse = null;
 
-          for (const el of els) {
-            const tags = el && el.tags;
-            if (!tags) continue;
-            const elLat = typeof el.lat === 'number' ? el.lat : (el.center && typeof el.center.lat === 'number' ? el.center.lat : null);
-            const elLon = typeof el.lon === 'number' ? el.lon : (el.center && typeof el.center.lon === 'number' ? el.center.lon : null);
-            if (elLat === null || elLon === null) continue;
-            const dist = haversineMeters(lat, lon, elLat, elLon);
+            for (const el of els) {
+              const tags = el && el.tags;
+              if (!tags) continue;
+              const elLat = typeof el.lat === 'number' ? el.lat : (el.center && typeof el.center.lat === 'number' ? el.center.lat : null);
+              const elLon = typeof el.lon === 'number' ? el.lon : (el.center && typeof el.center.lon === 'number' ? el.center.lon : null);
+              if (elLat === null || elLon === null) continue;
+              const dist = haversineMeters(lat, lon, elLat, elLon);
 
-            if (tags['addr:housenumber']) {
-              const hn = String(tags['addr:housenumber']).trim();
-              const st = tags['addr:street'] ? String(tags['addr:street']).trim() : '';
-              if (!bestHouse || dist < bestHouse.dist) bestHouse = { num: hn, street: st, dist };
+              if (tags['addr:housenumber']) {
+                const hn = String(tags['addr:housenumber']).trim();
+                const st = tags['addr:street'] ? String(tags['addr:street']).trim() : '';
+                if (!bestHouse || dist < bestHouse.dist) bestHouse = { num: hn, street: st, dist };
+              }
+              if (!tags.name) continue;
+              const name = normalizeVnPlace(String(tags.name).trim());
+              if (!name) continue;
+
+              if (tags.place === 'hamlet' || tags.place === 'isolated_dwelling' || tags.place === 'neighbourhood' || tags.place === 'quarter') {
+                if (!bestHamlet || dist < bestHamlet.dist) bestHamlet = { name, dist };
+              } else if (tags.highway) {
+                if (!bestRoad || dist < bestRoad.dist) bestRoad = { name, dist };
+              } else if (tags.amenity || tags.shop || tags.building || tags.tourism || tags.leisure || tags.office || tags.historic || tags.craft || tags.healthcare) {
+                if (!bestPoi || dist < bestPoi.dist) bestPoi = { name, dist };
+              }
             }
-            if (!tags.name) continue;
-            const name = normalizeVnPlace(String(tags.name).trim());
-            if (!name) continue;
-
-            if (tags.place === 'hamlet' || tags.place === 'isolated_dwelling' || tags.place === 'neighbourhood' || tags.place === 'quarter') {
-              if (!bestHamlet || dist < bestHamlet.dist) bestHamlet = { name, dist };
-            } else if (tags.highway) {
-              if (!bestRoad || dist < bestRoad.dist) bestRoad = { name, dist };
-            } else if (tags.amenity || tags.shop || tags.building || tags.tourism || tags.leisure || tags.office || tags.historic || tags.craft || tags.healthcare) {
-              if (!bestPoi || dist < bestPoi.dist) bestPoi = { name, dist };
+            if (bestHamlet || bestPoi || bestRoad || bestHouse) {
+              return { hamlet: bestHamlet, poi: bestPoi, road: bestRoad, house: bestHouse };
             }
+          } catch (err) {
+            // Try next Overpass mirror
           }
-          return { hamlet: bestHamlet, poi: bestPoi, road: bestRoad, house: bestHouse };
+        }
+        return null;
+      }
+
+      async function fetchBigDataCloudAdmin(lat, lon) {
+        try {
+          const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=vi`;
+          const bRes = await fetchTimed(bdcUrl, {}, 5000);
+          if (!bRes.ok) return null;
+          const b = await bRes.json();
+          if (!b) return null;
+          const isVn = b.countryCode === 'VN';
+          const parts = [];
+          const pushUnique = (val) => {
+            if (!val) return;
+            const clean = isVn ? normalizeVnPlace(String(val).trim()) : String(val).trim();
+            if (!clean) return;
+            const low = clean.toLowerCase();
+            if (low === 'việt nam' || low === 'vietnam') return;
+            if (!parts.some(p => p.toLowerCase() === low || p.toLowerCase().includes(low) || low.includes(p.toLowerCase()))) {
+              parts.push(clean);
+            }
+          };
+          if (b.localityInfo && Array.isArray(b.localityInfo.administrative)) {
+            const admins = b.localityInfo.administrative
+              .filter(a => a && a.name && (typeof a.adminLevel !== 'number' || a.adminLevel >= 4))
+              .sort((a, c) => (c.adminLevel || c.order || 0) - (a.adminLevel || a.order || 0));
+            for (const a of admins) pushUnique(a.name);
+          }
+          pushUnique(b.locality);
+          pushUnique(b.city);
+          pushUnique(b.principalSubdivision);
+          const areaText = parts.join(', ');
+          if (!areaText) return null;
+          return {
+            areaText,
+            shortName: parts.length >= 2 ? `${parts[0]}, ${parts[parts.length - 1]}` : parts[0],
+            isVietnam: isVn,
+            countryName: (b.countryName || '').trim()
+          };
         } catch (err) {
           return null;
-        } finally {
-          if (timer) clearTimeout(timer);
         }
       }
 
+      function mergeNearbyIntoResult(baseArea, baseNear, shortName, nearby, hasHamlet, isVietnam = true, countryName = '') {
+        let mergedArea = baseArea || '';
+        if (!hasHamlet && nearby && nearby.hamlet && nearby.hamlet.name && !mergedArea.toLowerCase().includes(nearby.hamlet.name.toLowerCase())) {
+          mergedArea = mergedArea ? `${nearby.hamlet.name}, ${mergedArea}` : nearby.hamlet.name;
+        }
+        const nearList = [];
+        if (baseNear) nearList.push(baseNear);
+        const existingLow = () => nearList.join(' ').toLowerCase();
+        if (nearby && nearby.poi && nearby.poi.name && !existingLow().includes(nearby.poi.name.toLowerCase()) && !mergedArea.toLowerCase().includes(nearby.poi.name.toLowerCase())) {
+          nearList.unshift(nearby.poi.name);
+        }
+        if (nearby && nearby.house && nearby.house.num && !/\bsố\s+\S+/i.test(existingLow())) {
+          let hStreet = nearby.house.street || (nearby.road && nearby.road.name) || '';
+          if (hStreet) {
+            const hasPref = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(hStreet);
+            hStreet = hasPref ? hStreet : `đường ${hStreet}`;
+            nearList.push(`số ${nearby.house.num} ${hStreet}`);
+          } else {
+            nearList.push(`số ${nearby.house.num}`);
+          }
+        } else if (nearby && nearby.road && nearby.road.name && !existingLow().includes(nearby.road.name.toLowerCase())) {
+          const hasPref = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(nearby.road.name);
+          nearList.push(hasPref ? nearby.road.name : `đường ${nearby.road.name}`);
+        }
+        const finalNear = nearList.join(', ');
+        if (finalNear) {
+          return {
+            full: mergedArea ? `${finalNear}, ${mergedArea}` : finalNear,
+            shortName: shortName || mergedArea || finalNear,
+            isNear: true,
+            nearText: finalNear,
+            areaText: mergedArea,
+            isVietnam,
+            countryName
+          };
+        }
+        if (mergedArea) {
+          return {
+            full: mergedArea,
+            shortName: shortName || mergedArea,
+            isNear: false,
+            nearText: '',
+            areaText: mergedArea,
+            isVietnam,
+            countryName
+          };
+        }
+        return null;
+      }
+
       async function reverseGeocodeNominatim(lat, lon) {
+        let parsed = null;
+        let shortName = '';
+        let dataName = '';
+        let hasHouseOrBuilding = false;
+        let hasHamlet = false;
+
         try {
           const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=vi`;
-          const res = await fetchTimed(url, {}, 5000);
-          if (!res.ok) return null;
-          const data = await res.json();
-          const addrObj = data && data.address;
-          const parsed = formatVnAddressFromNominatim(addrObj, data && data.name ? data.name : '');
-          const shortName = formatShortVnPlace(addrObj);
-
-          // If Nominatim only returned commune/district/province (no hamlet and no nearby road/POI),
-          // search within 900m via Overpass API for the nearest named hamlet, place, or road!
-          const hasHamlet = /(thôn|xóm|khu|tổ|bản|ấp|phố)\b/i.test((parsed && parsed.full) || '');
-          const hasHouseOrBuilding = !!(addrObj && (addrObj.house_number || addrObj.building || addrObj.house_name));
-          if (parsed && (!hasHamlet || !hasHouseOrBuilding)) {
-            const nearby = await fetchNearbyOsmOverpass(lat, lon);
-            if (nearby) {
-              let mergedArea = parsed.areaText || '';
-              if (!hasHamlet && nearby.hamlet && nearby.hamlet.name && !mergedArea.toLowerCase().includes(nearby.hamlet.name.toLowerCase())) {
-                mergedArea = mergedArea ? `${nearby.hamlet.name}, ${mergedArea}` : nearby.hamlet.name;
-              }
-              const nearList = [];
-              if (parsed.nearText) nearList.push(parsed.nearText);
-              const existingLow = nearList.join(' ').toLowerCase();
-              if (nearby.poi && nearby.poi.name && !existingLow.includes(nearby.poi.name.toLowerCase()) && !mergedArea.toLowerCase().includes(nearby.poi.name.toLowerCase())) {
-                nearList.unshift(nearby.poi.name);
-              }
-              if (nearby.house && nearby.house.num && !/\bsố\s+\S+/i.test(existingLow)) {
-                let hStreet = nearby.house.street || (nearby.road && nearby.road.name) || '';
-                if (hStreet) {
-                  const hasPref = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(hStreet);
-                  hStreet = hasPref ? hStreet : `đường ${hStreet}`;
-                  nearList.push(`số ${nearby.house.num} ${hStreet}`);
-                } else {
-                  nearList.push(`số ${nearby.house.num}`);
-                }
-              } else if (nearby.road && nearby.road.name && !existingLow.includes(nearby.road.name.toLowerCase())) {
-                const hasPref = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(nearby.road.name);
-                nearList.push(hasPref ? nearby.road.name : `đường ${nearby.road.name}`);
-              }
-              const finalNear = nearList.join(', ');
-              if (finalNear) {
-                return {
-                  full: mergedArea ? `${finalNear}, ${mergedArea}` : finalNear,
-                  shortName: shortName || mergedArea || finalNear,
-                  isNear: true,
-                  nearText: finalNear,
-                  areaText: mergedArea
-                };
-              }
-              if (mergedArea) {
-                return { full: mergedArea, shortName: shortName || mergedArea, isNear: false, nearText: '', areaText: mergedArea };
-              }
-            }
-          }
-
-          if (parsed && parsed.full) {
-            return {
-              full: parsed.full,
-              shortName: shortName || parsed.areaText || parsed.full,
-              isNear: parsed.isNear,
-              nearText: parsed.nearText,
-              areaText: parsed.areaText
-            };
-          }
-          if (data && data.name) {
-            const clean = normalizeVnPlace(data.name);
-            return { full: clean, shortName: clean };
+          const res = await fetchTimed(url, {}, 6500);
+          if (res.ok) {
+            const data = await res.json();
+            const addrObj = data && data.address;
+            dataName = (data && data.name) ? String(data.name).trim() : '';
+            parsed = formatVnAddressFromNominatim(addrObj, dataName);
+            shortName = formatShortVnPlace(addrObj);
+            hasHamlet = /(thôn|xóm|khu|tổ|bản|ấp|phố)\b/i.test((parsed && parsed.full) || '');
+            hasHouseOrBuilding = !!(addrObj && (addrObj.house_number || addrObj.building || addrObj.house_name));
           }
         } catch (err) {
-          // Try BigDataCloud keyless reverse-geocode fallback below
+          // Nominatim unavailable or rate-limited -> fall through to Overpass + BigDataCloud in parallel
         }
-        try {
-          const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=vi`;
-          const bRes = await fetchTimed(bdcUrl, {}, 4500);
-          if (bRes.ok) {
-            const b = await bRes.json();
-            const isVn = (b && b.countryCode === 'VN');
-            const rawProvince = (b && (b.principalSubdivision || b.city || b.locality)) || '';
-            const placeName = isVn ? normalizeVnPlace(rawProvince) : (rawProvince || (b && b.countryName) || '');
-            if (placeName) {
-              return {
-                full: placeName,
-                shortName: placeName,
-                isNear: false,
-                nearText: '',
-                areaText: placeName,
-                isVietnam: isVn,
-                countryName: (b && b.countryName) || ''
-              };
-            }
-          }
-        } catch (err2) {
-          // Both geocoders unavailable
+
+        // If Nominatim succeeded with full detail, return immediately
+        if (parsed && hasHamlet && hasHouseOrBuilding && parsed.full) {
+          return {
+            full: parsed.full,
+            shortName: shortName || parsed.areaText || parsed.full,
+            isNear: parsed.isNear,
+            nearText: parsed.nearText,
+            areaText: parsed.areaText
+          };
+        }
+
+        // Enrich with Overpass (always!) and also BigDataCloud when Nominatim failed or lacked area info
+        const needBdc = !parsed || !parsed.areaText;
+        const [nearby, bdc] = await Promise.all([
+          fetchNearbyOsmOverpass(lat, lon),
+          needBdc ? fetchBigDataCloudAdmin(lat, lon) : Promise.resolve(null)
+        ]);
+
+        const baseArea = (parsed && parsed.areaText) || (bdc && bdc.areaText) || '';
+        const baseNear = (parsed && parsed.nearText) || (dataName ? normalizeVnPlace(dataName) : '');
+        const resolvedShort = shortName || (bdc && bdc.shortName) || baseArea;
+        const isVn = bdc ? bdc.isVietnam : true;
+        const countryName = (bdc && bdc.countryName) || '';
+
+        const merged = mergeNearbyIntoResult(baseArea, baseNear, resolvedShort, nearby, hasHamlet, isVn, countryName);
+        if (merged) return merged;
+
+        if (parsed && parsed.full) {
+          return {
+            full: parsed.full,
+            shortName: shortName || parsed.areaText || parsed.full,
+            isNear: parsed.isNear,
+            nearText: parsed.nearText,
+            areaText: parsed.areaText
+          };
+        }
+        if (dataName) {
+          const clean = normalizeVnPlace(dataName);
+          return { full: clean, shortName: clean };
         }
         return null;
       }
@@ -3175,7 +3238,7 @@ Lòng vỡ tan</pre>
           btn.disabled = true;
           btn.innerHTML = `<span class="card-flow-accent">Đang dò...</span>`;
         }
-        const res = await tryGetGpsPositionDetailed(manualTrigger ? 10000 : 7500);
+        const res = await tryGetGpsPositionDetailed(manualTrigger ? 12000 : 8000, manualTrigger);
         if (res.ok) {
           gpsLocked = true;
           const geo = await reverseGeocodeNominatim(res.lat, res.lon);
