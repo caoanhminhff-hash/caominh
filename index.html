@@ -2148,9 +2148,8 @@ Lòng vỡ tan</pre>
                     </span>
                     <span class="text-xs font-bold card-flow-title">Góc gặp gỡ</span>
                   </div>
-                  <button id="gps-refresh-btn" type="button" class="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-semibold transition-all active:scale-95 cursor-pointer shrink-0" style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.32);">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7" stroke-opacity="0.7"/></svg>
-                    <span class="card-flow-accent">Định vị GPS</span>
+                  <button id="gps-refresh-btn" type="button" aria-label="Định vị GPS" title="Định vị GPS" class="ml-auto w-7 h-7 inline-flex items-center justify-center rounded-full transition-all active:scale-95 cursor-pointer shrink-0" style="background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.32);">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7" stroke-opacity="0.7"/></svg>
                   </button>
                 </div>
                 <p id="visitor-loc-greeting" class="text-xs sm:text-[13px] leading-relaxed">
@@ -3230,13 +3229,17 @@ Lòng vỡ tan</pre>
       }
 
       let gpsLocked = false;
-      const GPS_BTN_DEFAULT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7" stroke-opacity="0.7"/></svg><span class="card-flow-accent">Định vị GPS</span>`;
+      const GPS_BTN_DEFAULT = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7" stroke-opacity="0.7"/></svg>`;
+      const GPS_BTN_LOADING = `<svg class="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8" stroke-opacity="0.3"/><path d="M12 4a8 8 0 0 1 8 8"/></svg>`;
+      const GPS_BTN_OK = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#86efac" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+      const GPS_BTN_ERR = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fda4af" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
 
       async function requestAndApplyGps(manualTrigger = false) {
         const btn = document.getElementById('gps-refresh-btn');
         if (manualTrigger && btn) {
           btn.disabled = true;
-          btn.innerHTML = `<span class="card-flow-accent">Đang dò...</span>`;
+          btn.innerHTML = GPS_BTN_LOADING;
+          btn.title = 'Đang dò GPS...';
         }
         const res = await tryGetGpsPositionDetailed(manualTrigger ? 12000 : 8000, manualTrigger);
         if (res.ok) {
@@ -3265,21 +3268,25 @@ Lòng vỡ tan</pre>
           }
           await refreshLiveWeather();
           if (manualTrigger && btn) {
-            btn.innerHTML = `<span class="card-flow-accent">Đã cập nhật GPS</span>`;
+            btn.innerHTML = GPS_BTN_OK;
+            btn.title = 'Đã cập nhật GPS';
             setTimeout(() => {
               btn.disabled = false;
               btn.innerHTML = GPS_BTN_DEFAULT;
-            }, 2400);
+              btn.title = 'Định vị GPS';
+            }, 2000);
           }
           return true;
         }
         if (manualTrigger && btn) {
-          const failLabel = (res.reason === 'denied' || res.reason === 'blocked') ? 'Chưa cấp quyền' : 'Chưa có GPS';
-          btn.innerHTML = `<span class="card-flow-accent">${failLabel}</span>`;
+          const failLabel = (res.reason === 'denied' || res.reason === 'blocked') ? 'Chưa cấp quyền GPS' : 'Chưa có tín hiệu GPS';
+          btn.innerHTML = GPS_BTN_ERR;
+          btn.title = failLabel;
           setTimeout(() => {
             btn.disabled = false;
             btn.innerHTML = GPS_BTN_DEFAULT;
-          }, 2600);
+            btn.title = 'Định vị GPS';
+          }, 2200);
         }
         return false;
       }
