@@ -2867,52 +2867,51 @@ Lòng vỡ tan</pre>
           }
         };
 
-        const hamlet = addr.hamlet || addr.isolated_dwelling || addr.allotments || addr.neighbourhood || addr.quarter || addr.residential || addr.locality || '';
-        const commune = addr.village || addr.suburb || addr.town || addr.municipality || addr.subdistrict || '';
-        const district = addr.city_district || addr.county || addr.district || '';
-        const province = addr.state || addr.province || addr.city || '';
+        const houseNumber = (addr.house_number || '').trim();
+        const rawPlace = (addr.building || addr.house_name || addr.amenity || addr.shop || addr.tourism || addr.leisure || addr.office || addr.school || addr.historic || addr.man_made || extraName || '').trim();
+        const rawRoad = (addr.road || addr.pedestrian || addr.path || '').trim();
+        const hamlet = (addr.hamlet || addr.isolated_dwelling || addr.allotments || addr.neighbourhood || addr.quarter || addr.residential || addr.locality || '').trim();
+        const commune = (addr.village || addr.suburb || addr.town || addr.municipality || addr.subdistrict || '').trim();
+        const district = (addr.city_district || addr.county || addr.district || '').trim();
+        const province = (addr.state || addr.province || addr.city || '').trim();
 
         if (hamlet) addUniqueTo(areaParts, hamlet);
         addUniqueTo(areaParts, commune);
         addUniqueTo(areaParts, district);
         addUniqueTo(areaParts, province);
 
-        // If hamlet/village name exists on map, use standard full address
-        if (hamlet) {
-          return { full: areaParts.join(', '), isNear: false, nearText: '', areaText: '' };
-        }
+        const areaText = areaParts.join(', ');
+        const cleanAreaCheck = areaText.toLowerCase();
 
-        // No hamlet on OSM -> look for nearest named place / building / road on the map
+        // Build precise front detail: [Tòa nhà/Địa điểm] + [Số nhà + Đường]
         const nearParts = [];
-        const rawPlace = addr.amenity || addr.building || addr.house_name || addr.shop || addr.tourism || addr.leisure || addr.office || addr.school || addr.historic || addr.man_made || extraName || '';
-        const rawRoad = addr.road || addr.pedestrian || addr.path || '';
-        const cleanAreaCheck = areaParts.join(' ').toLowerCase();
-
         if (rawPlace) {
-          const cp = normalizeVnPlace(String(rawPlace).trim());
-          if (cp && !cleanAreaCheck.includes(cp.toLowerCase())) {
+          const cp = normalizeVnPlace(rawPlace);
+          if (cp && !cleanAreaCheck.includes(cp.toLowerCase()) && cp.toLowerCase() !== rawRoad.toLowerCase()) {
             nearParts.push(cp);
           }
         }
+        let roadWithNum = '';
         if (rawRoad) {
-          let cr = String(rawRoad).trim();
-          const hasRoadPrefix = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(cr);
-          cr = hasRoadPrefix ? cr : `đường ${cr}`;
-          if (!nearParts.some(p => p.toLowerCase() === cr.toLowerCase() || p.toLowerCase().includes(rawRoad.trim().toLowerCase()))) {
-            nearParts.push(cr);
-          }
+          const hasRoadPrefix = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(rawRoad);
+          const roadLabel = hasRoadPrefix ? rawRoad : `đường ${rawRoad}`;
+          roadWithNum = houseNumber ? `số ${houseNumber} ${roadLabel}` : roadLabel;
+        } else if (houseNumber) {
+          roadWithNum = `số ${houseNumber}`;
+        }
+        if (roadWithNum && !nearParts.some(p => p.toLowerCase().includes(roadWithNum.toLowerCase()))) {
+          nearParts.push(roadWithNum);
         }
 
-        const areaText = areaParts.join(', ');
-        if (nearParts.length > 0) {
+        const nearText = nearParts.join(', ');
+        if (nearText) {
           return {
-            full: `${nearParts.join(', ')}, ${areaText}`.replace(/,\s*$/, ''),
+            full: areaText ? `${nearText}, ${areaText}` : nearText,
             isNear: true,
-            nearText: nearParts.join(', '),
+            nearText,
             areaText
           };
         }
-
         return { full: areaText, isNear: false, nearText: '', areaText };
       }
 
@@ -3019,13 +3018,13 @@ Lòng vỡ tan</pre>
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
         try {
-          const query = `[out:json][timeout:4];(node(around:900,${lat},${lon})["name"];way(around:900,${lat},${lon})["name"];);out center 60;`;
-          const res = await fetch('https://overpass-api.de/api/interpreter', {
+          const query = `[out:json][timeout:4];(node(around:900,${lat},${lon})["name"];way(around:900,${lat},${lon})["name"];node(around:120,${lat},${lon})["addr:housenumber"];way(around:120,${lat},${lon})["addr:housenumber"];);out center 70;`;
+          const res = await fetchTimed('https://overpass-api.de/api/interpreter', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
             body: `data=${encodeURIComponent(query)}`,
             signal: controller ? controller.signal : undefined
-          });
+          }, 4000);
           if (!res.ok) return null;
           const json = await res.json();
           const els = Array.isArray(json && json.elements) ? json.elements : [];
@@ -3034,16 +3033,24 @@ Lòng vỡ tan</pre>
           let bestHamlet = null;
           let bestPoi = null;
           let bestRoad = null;
+          let bestHouse = null;
 
           for (const el of els) {
             const tags = el && el.tags;
-            if (!tags || !tags.name) continue;
-            const name = normalizeVnPlace(String(tags.name).trim());
-            if (!name) continue;
+            if (!tags) continue;
             const elLat = typeof el.lat === 'number' ? el.lat : (el.center && typeof el.center.lat === 'number' ? el.center.lat : null);
             const elLon = typeof el.lon === 'number' ? el.lon : (el.center && typeof el.center.lon === 'number' ? el.center.lon : null);
             if (elLat === null || elLon === null) continue;
             const dist = haversineMeters(lat, lon, elLat, elLon);
+
+            if (tags['addr:housenumber']) {
+              const hn = String(tags['addr:housenumber']).trim();
+              const st = tags['addr:street'] ? String(tags['addr:street']).trim() : '';
+              if (!bestHouse || dist < bestHouse.dist) bestHouse = { num: hn, street: st, dist };
+            }
+            if (!tags.name) continue;
+            const name = normalizeVnPlace(String(tags.name).trim());
+            if (!name) continue;
 
             if (tags.place === 'hamlet' || tags.place === 'isolated_dwelling' || tags.place === 'neighbourhood' || tags.place === 'quarter') {
               if (!bestHamlet || dist < bestHamlet.dist) bestHamlet = { name, dist };
@@ -3053,7 +3060,7 @@ Lòng vỡ tan</pre>
               if (!bestPoi || dist < bestPoi.dist) bestPoi = { name, dist };
             }
           }
-          return { hamlet: bestHamlet, poi: bestPoi, road: bestRoad };
+          return { hamlet: bestHamlet, poi: bestPoi, road: bestRoad, house: bestHouse };
         } catch (err) {
           return null;
         } finally {
@@ -3064,7 +3071,7 @@ Lòng vỡ tan</pre>
       async function reverseGeocodeNominatim(lat, lon) {
         try {
           const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=vi`;
-          const res = await fetch(url);
+          const res = await fetchTimed(url, {}, 5000);
           if (!res.ok) return null;
           const data = await res.json();
           const addrObj = data && data.address;
@@ -3073,36 +3080,46 @@ Lòng vỡ tan</pre>
 
           // If Nominatim only returned commune/district/province (no hamlet and no nearby road/POI),
           // search within 900m via Overpass API for the nearest named hamlet, place, or road!
-          if (parsed && !parsed.isNear && parsed.areaText && !/(thôn|xóm|khu|tổ|bản|ấp|phố)\b/i.test(parsed.full)) {
+          const hasHamlet = /(thôn|xóm|khu|tổ|bản|ấp|phố)\b/i.test((parsed && parsed.full) || '');
+          const hasHouseOrBuilding = !!(addrObj && (addrObj.house_number || addrObj.building || addrObj.house_name));
+          if (parsed && (!hasHamlet || !hasHouseOrBuilding)) {
             const nearby = await fetchNearbyOsmOverpass(lat, lon);
             if (nearby) {
-              if (nearby.hamlet && nearby.hamlet.name) {
-                const hFull = parsed.areaText.toLowerCase().includes(nearby.hamlet.name.toLowerCase())
-                  ? parsed.areaText
-                  : `${nearby.hamlet.name}, ${parsed.areaText}`;
-                return { full: hFull, shortName: shortName || parsed.areaText, isNear: false, nearText: '', areaText: parsed.areaText };
+              let mergedArea = parsed.areaText || '';
+              if (!hasHamlet && nearby.hamlet && nearby.hamlet.name && !mergedArea.toLowerCase().includes(nearby.hamlet.name.toLowerCase())) {
+                mergedArea = mergedArea ? `${nearby.hamlet.name}, ${mergedArea}` : nearby.hamlet.name;
               }
               const nearList = [];
-              if (nearby.poi && nearby.poi.name && !parsed.areaText.toLowerCase().includes(nearby.poi.name.toLowerCase())) {
-                nearList.push(nearby.poi.name);
+              if (parsed.nearText) nearList.push(parsed.nearText);
+              const existingLow = nearList.join(' ').toLowerCase();
+              if (nearby.poi && nearby.poi.name && !existingLow.includes(nearby.poi.name.toLowerCase()) && !mergedArea.toLowerCase().includes(nearby.poi.name.toLowerCase())) {
+                nearList.unshift(nearby.poi.name);
               }
-              if (nearby.road && nearby.road.name) {
-                let rName = nearby.road.name;
-                const hasRoadPrefix = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(rName);
-                rName = hasRoadPrefix ? rName : `đường ${rName}`;
-                if (!nearList.some(p => p.toLowerCase().includes(nearby.road.name.toLowerCase()))) {
-                  nearList.push(rName);
+              if (nearby.house && nearby.house.num && !/\bsố\s+\S+/i.test(existingLow)) {
+                let hStreet = nearby.house.street || (nearby.road && nearby.road.name) || '';
+                if (hStreet) {
+                  const hasPref = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(hStreet);
+                  hStreet = hasPref ? hStreet : `đường ${hStreet}`;
+                  nearList.push(`số ${nearby.house.num} ${hStreet}`);
+                } else {
+                  nearList.push(`số ${nearby.house.num}`);
                 }
+              } else if (nearby.road && nearby.road.name && !existingLow.includes(nearby.road.name.toLowerCase())) {
+                const hasPref = /^(đường|phố|ngõ|hẻm|quốc lộ|tỉnh lộ|ql|tl|đt)\b/i.test(nearby.road.name);
+                nearList.push(hasPref ? nearby.road.name : `đường ${nearby.road.name}`);
               }
-              if (nearList.length > 0) {
-                const nearText = nearList.join(', ');
+              const finalNear = nearList.join(', ');
+              if (finalNear) {
                 return {
-                  full: `${nearText}, ${parsed.areaText}`,
-                  shortName: shortName || parsed.areaText,
+                  full: mergedArea ? `${finalNear}, ${mergedArea}` : finalNear,
+                  shortName: shortName || mergedArea || finalNear,
                   isNear: true,
-                  nearText,
-                  areaText: parsed.areaText
+                  nearText: finalNear,
+                  areaText: mergedArea
                 };
+              }
+              if (mergedArea) {
+                return { full: mergedArea, shortName: shortName || mergedArea, isNear: false, nearText: '', areaText: mergedArea };
               }
             }
           }
@@ -3121,7 +3138,30 @@ Lòng vỡ tan</pre>
             return { full: clean, shortName: clean };
           }
         } catch (err) {
-          // Reverse geocode failed -> caller falls back to IP
+          // Try BigDataCloud keyless reverse-geocode fallback below
+        }
+        try {
+          const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=vi`;
+          const bRes = await fetchTimed(bdcUrl, {}, 4500);
+          if (bRes.ok) {
+            const b = await bRes.json();
+            const isVn = (b && b.countryCode === 'VN');
+            const rawProvince = (b && (b.principalSubdivision || b.city || b.locality)) || '';
+            const placeName = isVn ? normalizeVnPlace(rawProvince) : (rawProvince || (b && b.countryName) || '');
+            if (placeName) {
+              return {
+                full: placeName,
+                shortName: placeName,
+                isNear: false,
+                nearText: '',
+                areaText: placeName,
+                isVietnam: isVn,
+                countryName: (b && b.countryName) || ''
+              };
+            }
+          }
+        } catch (err2) {
+          // Both geocoders unavailable
         }
         return null;
       }
@@ -3137,25 +3177,38 @@ Lòng vỡ tan</pre>
         }
         const res = await tryGetGpsPositionDetailed(manualTrigger ? 10000 : 7500);
         if (res.ok) {
+          gpsLocked = true;
           const geo = await reverseGeocodeNominatim(res.lat, res.lon);
           if (geo && geo.full) {
-            gpsLocked = true;
-            renderVisitorGreeting(geo.full, { isNear: geo.isNear, nearText: geo.nearText, areaText: geo.areaText });
+            renderVisitorGreeting(geo.full, {
+              isNear: geo.isNear,
+              nearText: geo.nearText,
+              areaText: geo.areaText,
+              isVietnam: typeof geo.isVietnam === 'boolean' ? geo.isVietnam : true,
+              countryName: geo.countryName || ''
+            });
             activeLocation = {
               name: geo.shortName || geo.full,
               lat: res.lat,
-              lon: res.lon
+              lon: res.lon,
+              isVietnam: typeof geo.isVietnam === 'boolean' ? geo.isVietnam : true,
+              countryName: geo.countryName || ''
             };
-            await refreshLiveWeather();
-            if (manualTrigger && btn) {
-              btn.innerHTML = `<span class="card-flow-accent">Đã cập nhật GPS</span>`;
-              setTimeout(() => {
-                btn.disabled = false;
-                btn.innerHTML = GPS_BTN_DEFAULT;
-              }, 2400);
-            }
-            return true;
+          } else {
+            // Valid GPS coordinates obtained even if address lookup failed
+            activeLocation = { ...activeLocation, lat: res.lat, lon: res.lon };
+            const coordTxt = `${res.lat.toFixed(4)}, ${res.lon.toFixed(4)}`;
+            renderVisitorGreeting(coordTxt, { isVietnam: true });
           }
+          await refreshLiveWeather();
+          if (manualTrigger && btn) {
+            btn.innerHTML = `<span class="card-flow-accent">Đã cập nhật GPS</span>`;
+            setTimeout(() => {
+              btn.disabled = false;
+              btn.innerHTML = GPS_BTN_DEFAULT;
+            }, 2400);
+          }
+          return true;
         }
         if (manualTrigger && btn) {
           const failLabel = (res.reason === 'denied' || res.reason === 'blocked') ? 'Chưa cấp quyền' : 'Chưa có GPS';
